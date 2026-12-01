@@ -4,14 +4,18 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   tests:
+    name: tests (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
         php: ['8.3', '8.4']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -22,7 +26,55 @@ jobs:
       - run: vendor/bin/pint --test
       - run: php artisan test   # SQLite; the concurrency group skips itself here
 
+  static-analysis:
+    name: static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - name: PHPStan (Larastan, level in phpstan.neon)
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G --error-format=github
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    env:
+      MIN_LINE_COVERAGE: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite
+          coverage: pcov
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - run: vendor/bin/phpunit --exclude-group concurrency --coverage-clover build/clover.xml
+      - name: Coverage summary and threshold
+        shell: bash
+        run: |
+          set -o pipefail
+          php .github/scripts/coverage-summary.php build/clover.xml "$MIN_LINE_COVERAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  audit:
+    name: composer audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - name: Known vulnerabilities in composer.lock
+        run: composer audit --locked --no-interaction
+
   concurrency:
+    name: concurrency (MySQL 8)
     # Two real PHP processes race for the last unit on MySQL (row locks actually block there).
     runs-on: ubuntu-latest
     services:
@@ -47,7 +99,7 @@ jobs:
       DB_PASSWORD: root
       TENANCY_DRIVER: mysql
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
