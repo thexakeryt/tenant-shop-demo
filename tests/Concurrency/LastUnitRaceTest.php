@@ -42,18 +42,12 @@ class LastUnitRaceTest extends TestCase
         try {
             $variant = Product::create(['name' => 'Lamp', 'price_cents' => 4900])->variants()->create(['name' => 'Last one']);
             app(StockLedger::class)->receive($variant, 1);
-            $orders = array_map(function () use ($variant) {
-                $order = Order::create(['reference' => uniqid(), 'customer_name' => 'R', 'customer_email' => 'r@example.com', 'payment_method' => 'invoice']);
-                $order->lines()->create(['variant_id' => $variant->id, 'description' => 'Lamp', 'unit_price_cents' => 4900, 'quantity' => 1]);
-
-                return $order;
-            }, [1, 2]);
-
-            $results = $this->race($shop, $orders, startAt: microtime(true) + 2.0);
+            $results = $this->race($shop, $variant->id, startAt: microtime(true) + 2.0);
             sort($results);
 
             $this->assertSame(['reserved', 'short'], $results);
             $this->assertSame(0, $variant->fresh()->stock);
+            $this->assertSame(1, Order::count(), 'the losing order must be rolled back');
             $this->assertSame([], app(StockLedger::class)->audit());
         } finally {
             $db->drop($shop);
@@ -61,14 +55,13 @@ class LastUnitRaceTest extends TestCase
     }
 
     /**
-     * @param  list<Order>  $orders
      * @return list<string> stdout of each worker
      */
-    private function race(Shop $shop, array $orders, float $startAt): array
+    private function race(Shop $shop, int $variantId, float $startAt): array
     {
         $running = [];
-        foreach ($orders as $order) {
-            $cmd = [PHP_BINARY, __DIR__.'/reserve-worker.php', (string) $shop->id, (string) $order->id, (string) $startAt];
+        foreach ([1, 2] as $_) {
+            $cmd = [PHP_BINARY, __DIR__.'/reserve-worker.php', (string) $shop->id, (string) $variantId, (string) $startAt];
             $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             $this->assertIsResource($proc);
             $running[] = [$proc, $pipes];

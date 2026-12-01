@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
-// Child process for LastUnitRaceTest: boot, connect, wait for the shared start time, reserve.
-// Usage: php reserve-worker.php <shopId> <orderId> <startAtMicrotime>
+// Child process for LastUnitRaceTest: boot, connect, wait for the shared start time, then place
+// an order for one unit through OrderPlacement (order + reservation in one transaction), so the
+// losing process leaves no order behind.
+// Usage: php reserve-worker.php <shopId> <variantId> <startAtMicrotime>
 
 use App\Domain\InsufficientStock;
 use App\Models\Shop;
-use App\Models\Tenant\Order;
-use App\Services\StockLedger;
+use App\Services\OrderPlacement;
 use App\Services\TenantDatabase;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -17,9 +18,8 @@ require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
-[, $shopId, $orderId, $startAt] = $argv;
+[, $shopId, $variantId, $startAt] = $argv;
 $app->make(TenantDatabase::class)->connect(Shop::findOrFail((int) $shopId));
-$order = Order::findOrFail((int) $orderId);
 DB::connection('tenant')->getPdo(); // connected before the start line
 
 while (microtime(true) < (float) $startAt) {
@@ -27,7 +27,10 @@ while (microtime(true) < (float) $startAt) {
 }
 
 try {
-    $app->make(StockLedger::class)->reserve($order);
+    $app->make(OrderPlacement::class)->place([
+        'customer_name' => 'R', 'customer_email' => 'r@example.com', 'payment_method' => 'invoice',
+        'lines' => [['variant_id' => (int) $variantId, 'quantity' => 1]],
+    ]);
     echo 'reserved';
 } catch (InsufficientStock) {
     echo 'short';

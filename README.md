@@ -67,6 +67,7 @@ which releases stock. A payment that lands meanwhile wins: `paid → failed` is 
 | Two provisioning runs could start for one shop | double create/migrate, flapping status | atomic conditional claim + `ShouldBeUnique` |
 | Prices and totals as floats/decimals | rounding errors in totals | integer `*_cents` columns end to end |
 | Order line without a variant for a product with variants | stock bypassed (stock lives on variants) | lines must name a variant (422 otherwise) |
+| Two orders racing for the last unit deadlocked on MySQL (found by the CI race test, invisible on SQLite) | one checkout failed with a 500 instead of a clean "out of stock" | `OrderPlacement` locks the variants first, in id order, before inserting lines (the FK check took a shared lock that `reserve()` then tried to upgrade) |
 
 ## Quality assurance
 
