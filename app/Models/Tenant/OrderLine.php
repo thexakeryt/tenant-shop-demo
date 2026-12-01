@@ -6,6 +6,14 @@ namespace App\Models\Tenant;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property int $id
+ * @property int $order_id
+ * @property int $variant_id
+ * @property string $description
+ * @property int $unit_price_cents
+ * @property int $quantity
+ */
 class OrderLine extends Model
 {
     protected $connection = 'tenant';

@@ -35,13 +35,13 @@ final class OrderWorkflow
 
     private function apply(Order $order, string $field, OrderState|PaymentState $to, string $reason): Order
     {
-        $context = ['order_id' => (int) $order->getKey(), 'field' => $field, 'to' => $to->value, 'reason' => $reason];
+        $context = ['order_id' => $order->id, 'field' => $field, 'to' => $to->value, 'reason' => $reason];
         try {
             [$updated, $from] = DB::connection('tenant')->transaction(function () use ($order, $field, $to, $reason) {
-                $locked = Order::whereKey($order->getKey())->lockForUpdate()->firstOrFail();
-                $from = $locked->{$field};
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $from = $field === 'state' ? $locked->state : $locked->payment_state;
                 if (! $from->canMoveTo($to)) {
-                    throw InvalidOrderTransition::create((int) $locked->id, $field, $from->value, $to->value, $from->allowedNext());
+                    throw InvalidOrderTransition::create($locked->id, $field, $from->value, $to->value, $from->allowedNext());
                 }
                 $locked->update([$field => $to]);
                 $locked->history()->create(['field' => $field, 'from' => $from->value, 'to' => $to->value, 'reason' => $reason]);

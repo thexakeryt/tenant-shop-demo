@@ -19,7 +19,7 @@ final class Reservation
     {
         $quantities = [];
         foreach ($order->lines as $line) {
-            $quantities[(int) $line->variant_id] = ($quantities[(int) $line->variant_id] ?? 0) + (int) $line->quantity;
+            $quantities[$line->variant_id] = ($quantities[$line->variant_id] ?? 0) + $line->quantity;
         }
         ksort($quantities);
 

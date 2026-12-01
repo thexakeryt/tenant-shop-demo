@@ -6,6 +6,11 @@ namespace App\Models\Tenant;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property string $key
+ * @property string $request_hash
+ * @property string $response_json
+ */
 class IdempotencyKey extends Model
 {
     public const UPDATED_AT = null;

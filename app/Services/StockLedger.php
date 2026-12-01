@@ -68,14 +68,14 @@ final class StockLedger
         $problems = [];
         $ledger = StockMovement::query()->selectRaw('variant_id, SUM(delta) AS total')->groupBy('variant_id')->pluck('total', 'variant_id');
         foreach (Variant::all() as $variant) {
-            $expected = (int) ($ledger[$variant->id] ?? 0);
+            $expected = self::int($ledger[$variant->id] ?? 0);
             if ($variant->stock !== $expected || $variant->stock < 0) {
                 $problems[] = "variant {$variant->id}: stock {$variant->stock}, ledger says {$expected}";
             }
         }
         foreach (Order::with('lines')->get() as $order) {
-            $net = (int) StockMovement::where('order_id', $order->id)->sum('delta');
-            $expected = $order->stock_held ? -(int) $order->lines->sum('quantity') : 0;
+            $net = self::int(StockMovement::where('order_id', $order->id)->sum('delta'));
+            $expected = $order->stock_held ? -self::int($order->lines->sum('quantity')) : 0;
             if ($net !== $expected) {
                 $problems[] = "order {$order->id}: net movement {$net}, expected {$expected}";
             }
@@ -85,5 +85,11 @@ final class StockLedger
         }
 
         return $problems;
+    }
+
+    /** Aggregates come back from the driver as int, numeric string or null (no rows). */
+    private static function int(mixed $value): int
+    {
+        return is_numeric($value) ? (int) $value : 0;
     }
 }

@@ -7,7 +7,16 @@ namespace App\Models\Tenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** The sellable unit. Stock lives only here and changes only through StockLedger. */
+/**
+ * The sellable unit. Stock lives only here and changes only through StockLedger.
+ *
+ * @property int $id
+ * @property int $product_id
+ * @property string $name
+ * @property int|null $price_cents null = product price
+ * @property int $stock
+ * @property-read Product $product
+ */
 class Variant extends Model
 {
     protected $connection = 'tenant';
@@ -19,6 +28,7 @@ class Variant extends Model
         return ['price_cents' => 'integer', 'stock' => 'integer'];
     }
 
+    /** @return BelongsTo<Product, $this> */
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);

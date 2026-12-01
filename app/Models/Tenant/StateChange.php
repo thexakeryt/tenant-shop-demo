@@ -6,7 +6,16 @@ namespace App\Models\Tenant;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** One row per successful transition, written in the same transaction as the change. */
+/**
+ * One row per successful transition, written in the same transaction as the change.
+ *
+ * @property int $id
+ * @property int $order_id
+ * @property string $field
+ * @property string $from
+ * @property string $to
+ * @property string $reason
+ */
 class StateChange extends Model
 {
     public const UPDATED_AT = null;

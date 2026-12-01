@@ -29,19 +29,19 @@ class ProvisionShop implements ShouldBeUnique, ShouldQueue
 
     public function uniqueId(): string
     {
-        return (string) $this->shop->getKey();
+        return (string) $this->shop->id;
     }
 
     public function handle(TenantDatabase $tenants): void
     {
-        $claimed = Shop::whereKey($this->shop->getKey())
+        $claimed = Shop::whereKey($this->shop->id)
             ->whereIn('status', [ShopStatus::Pending, ShopStatus::Failed])
             ->update(['status' => ShopStatus::Provisioning, 'failure_reason' => null]);
         if ($claimed !== 1) {
             return; // already ready, or another worker holds the claim
         }
 
-        $shop = $this->shop->fresh();
+        $shop = $this->shop->refresh();
         $created = false;
         try {
             $created = $tenants->create($shop);

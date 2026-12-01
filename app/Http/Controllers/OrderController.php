@@ -19,6 +19,7 @@ class OrderController extends Controller
     public function store(Request $request, Shop $shop, TenantDatabase $tenants, OrderPlacement $placement): JsonResponse
     {
         abort_unless($shop->isReady(), 409, 'Shop is not provisioned yet.');
+        /** @var array{customer_name: string, customer_email: string, payment_method: string, lines: list<array{variant_id: int, quantity: int}>} $data */
         $data = $request->validate([
             'customer_name' => ['required', 'string', 'max:100'],
             'customer_email' => ['required', 'email'],
@@ -38,7 +39,7 @@ class OrderController extends Controller
 
         try {
             $body = DB::connection('tenant')->transaction(function () use ($placement, $data, $key, $hash) {
-                $body = $placement->place($data)->fresh('lines')->toArray();
+                $body = $placement->place($data)->refresh()->load('lines')->toArray();
                 if ($key !== null) {
                     IdempotencyKey::create(['key' => $key, 'request_hash' => $hash, 'response_json' => json_encode($body)]);
                 }

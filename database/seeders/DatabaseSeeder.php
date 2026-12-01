@@ -18,13 +18,13 @@ class DatabaseSeeder extends Seeder
     {
         $shop = Shop::firstOrCreate(['slug' => 'demo'], ['name' => 'Demo shop']);
         ProvisionShop::dispatchSync($shop);
-        $tenants->connect($shop->fresh());
+        $tenants->connect($shop->refresh());
         if (! Product::exists()) {
             $shirt = Product::create(['name' => 'T-shirt', 'price_cents' => 1990]);
             $ledger->receive($shirt->variants()->create(['name' => 'S']), 5, 'initial');
             $ledger->receive($shirt->variants()->create(['name' => 'M', 'price_cents' => 2190]), 3, 'initial');
             $ledger->receive(Product::create(['name' => 'Mug', 'price_cents' => 890])->variants()->create(), 10, 'initial');
         }
-        $this->command?->info("Demo shop #{$shop->id} is ready: POST /api/shops/{$shop->id}/orders");
+        $this->command->info("Demo shop #{$shop->id} is ready: POST /api/shops/{$shop->id}/orders");
     }
 }

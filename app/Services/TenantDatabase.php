@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\Shop;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -46,7 +47,7 @@ class TenantDatabase
     public function connect(Shop $shop): void
     {
         $config = $this->isMysql()
-            ? ['database' => $this->name($shop)] + config('database.connections.'.config('tenancy.server_connection'))
+            ? ['database' => $this->name($shop)] + Config::array('database.connections.'.Config::string('tenancy.server_connection'))
             : ['driver' => 'sqlite', 'database' => $this->sqlitePath($shop), 'prefix' => '', 'foreign_key_constraints' => true];
         config(['database.connections.tenant' => $config]);
         DB::purge('tenant');
@@ -55,7 +56,7 @@ class TenantDatabase
     public function migrate(Shop $shop): void
     {
         $this->connect($shop);
-        Artisan::call('migrate', ['--database' => 'tenant', '--path' => config('tenancy.migrations'), '--realpath' => true, '--force' => true]);
+        Artisan::call('migrate', ['--database' => 'tenant', '--path' => Config::string('tenancy.migrations'), '--realpath' => true, '--force' => true]);
     }
 
     public function drop(Shop $shop): void
@@ -70,16 +71,16 @@ class TenantDatabase
 
     private function isMysql(): bool
     {
-        return config('tenancy.driver') === 'mysql';
+        return Config::string('tenancy.driver') === 'mysql';
     }
 
     private function server(): Connection
     {
-        return DB::connection(config('tenancy.server_connection'));
+        return DB::connection(Config::string('tenancy.server_connection'));
     }
 
     private function sqlitePath(Shop $shop): string
     {
-        return rtrim((string) config('tenancy.path'), '/').'/'.$this->name($shop).'.sqlite';
+        return rtrim(Config::string('tenancy.path'), '/').'/'.$this->name($shop).'.sqlite';
     }
 }

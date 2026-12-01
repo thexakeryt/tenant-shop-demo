@@ -12,6 +12,7 @@ use App\Models\Tenant\Order;
 use App\Services\OrderWorkflow;
 use App\Services\TenantDatabase;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Config;
 
 /** Card orders still unpaid after the hold window fail, which releases their stock. Idempotent. */
 class ReleaseExpiredHolds extends Command
@@ -22,7 +23,7 @@ class ReleaseExpiredHolds extends Command
 
     public function handle(TenantDatabase $tenants, OrderWorkflow $workflow): int
     {
-        $cutoff = now()->subMinutes((int) config('shop.card_hold_minutes', 30));
+        $cutoff = now()->subMinutes(Config::integer('shop.card_hold_minutes', 30));
         $released = 0;
         foreach (Shop::where('status', ShopStatus::Ready)->get() as $shop) {
             $tenants->connect($shop);
