@@ -1,22 +1,53 @@
-# Tenant Shop Demo — multi-tenant shop core (Laravel 11)
+# Tenant Shop Demo — multi-tenant shop core (Laravel 12)
+
+[![tests](https://github.com/thexakeryt/tenant-shop-demo/actions/workflows/tests.yml/badge.svg)](https://github.com/thexakeryt/tenant-shop-demo/actions/workflows/tests.yml) ![PHP 8.3 | 8.4](https://img.shields.io/badge/PHP-8.3%20%7C%208.4-777bb4) ![Laravel 12](https://img.shields.io/badge/Laravel-12-ff2d20)
+![PHPStan level 10](https://img.shields.io/badge/PHPStan-level%2010-2a5ea7) ![coverage 94%](https://img.shields.io/badge/coverage-94%25-brightgreen) [![license MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Every shop gets its **own database**, provisioned by a queued job; orders move through a workflow defined
-as data, and stock changes only through an append-only ledger. It is inspired by a multi-tenant shop builder
-I built and run in production (SPHERA), but written from scratch for this demo. Author: **Kirill Postnyi**.
+as data, and stock changes only through an append-only ledger, so two buyers never both get the last unit.
+It is inspired by a multi-tenant shop builder I built and run in production (SPHERA), but written from scratch
+for this demo. Author: **Kirill Postnyi**.
 
-## Setup & Run
+**Contents:** [Quick start](#quick-start) · [Try it](#try-it) · [What is inside](#what-is-inside) · [Order workflow](#order-workflow) · [Decisions](#approach--decisions)
+· [Problems fixed](#problems-found--fixed-during-review) · [QA](#quality-assurance) · [Limitations](#known-limitations) · [AI](#how-i-work-with-ai)
+
+## Quick start
 
 ```bash
 composer install && cp .env.example .env && php artisan key:generate
 php artisan migrate --seed     # central DB + a ready "demo" shop with stock
 php artisan test               # the MySQL-only concurrency test skips itself on SQLite
-vendor/bin/pint --test
-php artisan serve &
-curl -X POST localhost:8000/api/shops/1/orders -H 'Content-Type: application/json' -H 'Idempotency-Key: k1' \
-  -d '{"customer_name":"Ann","customer_email":"ann@example.com","payment_method":"card","lines":[{"variant_id":1,"quantity":2}]}'
+vendor/bin/pint --test && vendor/bin/phpstan analyse && php artisan serve
 ```
 
 Requires PHP 8.2+ with `pdo_sqlite`. `TENANCY_DRIVER=mysql` switches tenants to one MySQL schema per shop.
+
+## Try it
+
+Responses are from a real run against the seeded demo shop (variant 2 = "T-shirt / M", 21.90, 3 in stock).
+
+```bash
+curl -X POST localhost:8000/api/shops -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"name":"Coffee Corner","slug":"coffee"}'
+# 202 {"id":2,"slug":"coffee","status":"pending"}   <- a queue worker provisions it
+
+curl -X POST localhost:8000/api/shops/1/orders -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -H 'Idempotency-Key: 7f3c-checkout-1' \
+  -d '{"customer_name":"Ann","customer_email":"ann@example.com","payment_method":"card","lines":[{"variant_id":2,"quantity":2}]}'
+```
+
+```json
+201 {"id":1,"reference":"01M8SFM8XT2MEMPYFGYBN7D1CZ","customer_name":"Ann","customer_email":"ann@example.com",
+     "payment_method":"card","state":"placed","payment_state":"pending","total_cents":4380,"stock_held":true,
+     "created_at":"2026-12-01T18:59:43.000000Z","updated_at":"2026-12-01T18:59:43.000000Z",
+     "lines":[{"id":1,"order_id":1,"variant_id":2,"description":"T-shirt / M","unit_price_cents":2190,"quantity":2, ...}]}
+```
+
+| The order request again with ... | Response |
+|---|---|
+| the same key and body | `201`, identical body (same order, no second reservation) |
+| the same key, `quantity: 1` | `409 {"message":"Idempotency-Key was already used with a different request."}` |
+| no key, `quantity: 5` | `422 {"message":"Not enough stock for \"T-shirt / M\": 5 requested, 1 available","variant_id":2,"available":1}` |
 
 ## What is inside
 
@@ -28,69 +59,107 @@ Requires PHP 8.2+ with `pdo_sqlite`. `TENANCY_DRIVER=mysql` switches tenants to 
 | Stock ledger, reservation, audit | `app/Services/StockLedger.php`, `app/Domain/Reservation.php`, `stock:audit` |
 | API with idempotency keys | `POST /api/shops`, `POST /api/shops/{shop}/orders` (`OrderController`, `OrderPlacement`) |
 | Expiring card holds | `orders:release-expired`, scheduled every minute (`routes/console.php`) |
-| Guardrails | `tests/Architecture`, `tests/Concurrency`, `.github/workflows/tests.yml` |
 
-## Approach / Decisions / Tests
+## Order workflow
 
-**Tenancy & provisioning.** Database per tenant: strong isolation, per-shop backup/delete, no `tenant_id` on
-every query. `ProvisionShop` claims the shop with one conditional `UPDATE … WHERE status IN (pending, failed)`
-and is `ShouldBeUnique`, so two workers never provision the same shop; on failure it drops what it created and
-marks the shop `failed`. *Tests:* create + migrate, rerun keeps data, failure cleanup, second run is a no-op, isolation.
+Fulfilment (`OrderState::NEXT`) and payment (`PaymentState::NEXT`) are independent. The edges are the enum
+maps one to one; `ReadmeDiagramTest` fails if diagram and code drift apart. An order holds
+stock unless it is `cancelled`/`returned` or its payment is `failed`/`refunded`.
 
-**Order workflow as data.** `OrderState` and `PaymentState` are backed enums with a `NEXT` map. One rule —
-"is the target listed for the current state?" — rejects skipped, repeated, out-of-order and after-final moves.
-`OrderWorkflow` runs every move in one tenant transaction with the order row locked and re-checks the move on
-that row; it writes an `order_state_history` row and syncs stock in the same transaction, so a rejected or
-failing move changes nothing. Successful moves are logged (`info`), rejected ones too (`error`, with the
-exception; its typed fields come from `InvalidOrderTransition::create(...)`). *Tests:* data provider over bad
-moves, table completeness, history, rollback, stale model, log records via a PSR-3 fake logger.
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> placed
+    placed --> confirmed
+    placed --> cancelled
+    confirmed --> packed
+    confirmed --> cancelled
+    packed --> shipped
+    packed --> cancelled
+    shipped --> delivered
+    shipped --> returned
+    delivered --> returned
+    cancelled --> placed : reopen (strict reserve)
+    returned --> [*]
+```
 
-**Stock ledger.** Stock lives only on variants (a simple product has one variant). `StockLedger` is the only
-writer: each change is a `stock_movements` row, all lines or none, never clamped, idempotent via `stock_held`.
-Rows are locked in variant-id order (`Reservation`) to avoid deadlocks. `stock:audit` checks the invariants:
-stock = sum of ledger deltas, ≥ 0, and each order's net movement matches whether its state holds stock.
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> pending
+    pending --> paid
+    pending --> failed : card hold expired
+    paid --> refunded
+    failed --> [*]
+    refunded --> [*]
+```
 
-**API.** Money is integer cents. `Idempotency-Key`: same key + same payload replays the stored 201 response
-(same order, no second reservation); same key + different payload → 409. Key and order commit in one
-transaction; the unique key makes a concurrent duplicate roll back and replay.
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API (OrderController, OrderPlacement)
+    participant DB as Tenant DB, one transaction
+    C->>A: POST /api/shops/{shop}/orders + Idempotency-Key (validated, payload hashed)
+    alt key already stored
+        A-->>C: same hash: 201 stored response / other hash: 409
+    else new key
+        A->>DB: lock variants FOR UPDATE (id order)
+        A->>DB: insert order + lines, StockLedger::reserve (ledger rows)
+        alt not enough stock
+            DB-->>A: rollback
+            A-->>C: 422 with available quantity
+        else reserved
+            A->>DB: insert idempotency key, commit
+            A-->>C: 201 order
+        end
+        Note over A,DB: concurrent duplicate key: unique index fails, rollback, replay stored response
+    end
+```
 
-**Expiring holds.** Unpaid card orders older than `shop.card_hold_minutes` (30) move to payment `failed`,
-which releases stock. A payment that lands meanwhile wins: `paid → failed` is not in the table.
-*Tests* use `Carbon::setTestNow` (boundary, rerun is a no-op, paid and invoice orders untouched).
+## Approach / Decisions
+
+- **Database per tenant:** strong isolation, per-shop backup/delete, no `tenant_id` on every query.
+  `ProvisionShop` claims the shop with one conditional `UPDATE … WHERE status IN (pending, failed)` and is
+  `ShouldBeUnique`; on failure it drops what it created and marks the shop `failed`.
+- **Workflow as data:** one rule ("is the target listed for the current state?") rejects skipped, repeated,
+  out-of-order and after-final moves. `OrderWorkflow` locks the order row, re-checks the move on it and writes
+  history + stock in the same transaction, so a rejected or failing move changes nothing; every move is logged.
+- **Stock ledger:** stock lives only on variants; `StockLedger` is the only writer (ledger row per change, all
+  lines or none, never clamped, idempotent via `stock_held`). `stock:audit` reconciles stock with the ledger.
+- **API:** money is integer cents; key and order commit in one transaction, a failed request stores no key.
+- **Expiring holds:** unpaid card orders older than `shop.card_hold_minutes` (30) fail and release stock;
+  a payment that lands meanwhile wins, because `paid → failed` is not in the table.
 
 ## Problems found & fixed during review
 
 | Symptom | Impact | Fix (each with a regression test, red first) |
 |---|---|---|
 | Reopening a cancelled order reserved with `max(0, stock - qty)` | silent oversell | reserve is always strict; reopen throws, order stays cancelled |
-| Status update and stock sync ran separately, unlocked, on the caller's model | status changed although reservation failed; a stale model could skip states | one transaction, order row locked, move re-checked on the locked row |
+| Status update and stock sync ran separately, unlocked, on the caller's model | status changed although reservation failed | one transaction, order row locked, move re-checked on the locked row |
 | Two provisioning runs could start for one shop | double create/migrate, flapping status | atomic conditional claim + `ShouldBeUnique` |
 | Prices and totals as floats/decimals | rounding errors in totals | integer `*_cents` columns end to end |
-| Order line without a variant for a product with variants | stock bypassed (stock lives on variants) | lines must name a variant (422 otherwise) |
-| Two orders racing for the last unit deadlocked on MySQL (found by the CI race test, invisible on SQLite) | one checkout failed with a 500 instead of a clean "out of stock" | `OrderPlacement` locks the variants first, in id order, before inserting lines (the FK check took a shared lock that `reserve()` then tried to upgrade) |
+| Order line without a variant for a product with variants | stock bypassed | lines must name a variant (422 otherwise) |
+| Two orders racing for the last unit deadlocked on MySQL (CI race test, invisible on SQLite) | a 500 instead of "out of stock" | `OrderPlacement` locks the variants first, in id order, before inserting lines |
+| `composer audit`: Laravel 11 is end of life with open advisories (CRLF in the `email` rule used for `customer_email`) | known vulnerabilities shipped | upgraded to Laravel 12; the audit job now fails the build |
 
 ## Quality assurance
 
-- PHPUnit suites Unit, Feature and **Architecture**: scans `app/` — only `StockLedger` writes `stock`, only
-  `OrderWorkflow` writes `state`/`payment_state`, controllers never call `DB::table`, every file declares
-  `strict_types`, tenant models use the `tenant` connection; a self-test proves the patterns catch violations.
-- **Concurrency** group: two real PHP processes (`proc_open`) reserve the last unit at the same instant;
-  exactly one wins, stock ends at 0, the audit is clean. Runs in the CI job `concurrency` against a MySQL 8
-  service (`--fail-on-skipped`); skipped on SQLite, where writes are serialised and a race proves nothing.
-- Laravel Pint (strict types) and GitHub Actions on PHP 8.3 / 8.4.
+| CI job | What it checks |
+|---|---|
+| `tests (PHP 8.3 / 8.4)` | Pint; PHPUnit Unit, Feature and **Architecture** on SQLite (only `StockLedger` writes `stock`, only `OrderWorkflow` writes states, thin controllers, `strict_types`, tenant connection) |
+| `concurrency (MySQL 8)` | two real PHP processes reserve the last unit at the same instant: exactly one wins, audit clean (`--fail-on-skipped`) |
+| `static analysis` | Larastan / PHPStan **level 10** on `app/`, `database/`, `routes/`, no baseline |
+| `coverage` | pcov line coverage of `app/`, per directory in the job summary; fails below **91 %** (measured 94.3 %) |
+| `composer audit` | fails on any known advisory in `composer.lock`; Dependabot proposes updates weekly |
 
 ## Known limitations
 
 - A shop stuck in `provisioning` after a worker crash is not reclaimed automatically.
 - Architecture rules are text patterns: a tripwire for accidental violations, not a proof.
-- Idempotency keys are never pruned; a request that failed (e.g. 422 out of stock) does not store its key.
-- No auth and no payment provider; payment moves exist only in the domain and the expiry command.
-- On SQLite `lockForUpdate()` is a no-op; real row locking is exercised only by the MySQL CI job.
-
-## Outlook
-
-Reclaim stale provisioning claims, per-tenant DB users on MySQL, pruning of idempotency keys, an outbox for
-state-change events (mail, webhooks), admin endpoints for transitions, PHPStan at a strict level.
+- Idempotency keys are never pruned. No auth and no payment provider. Next steps: reclaim stale claims,
+  per-tenant MySQL users, key pruning, an outbox for state-change events.
+- On SQLite `lockForUpdate()` is a no-op; real row locking is exercised only by the MySQL CI job (so the MySQL
+  branches of `TenantDatabase` do not count towards coverage). Tests themselves are not analysed by PHPStan.
 
 ## How I work with AI
 
@@ -98,4 +167,5 @@ I use Claude Code as a coding agent. `AGENTS.md` (referenced from `CLAUDE.md`) h
 and invariants; non-trivial changes start in plan mode, I review every diff, run the tests myself and keep
 commits small. Review caught real agent mistakes here — the silent stock clamp on reopen, the non-atomic status
 change, the double-provisioning race and float money (table above). That is why the invariants are now also
-**architecture tests**: neither an agent nor I can break them without CI going red.
+**architecture tests**, static analysis and CI jobs: neither an agent nor I can break them without CI going red.
+Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). License: [MIT](LICENSE).
