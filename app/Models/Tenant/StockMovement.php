@@ -25,6 +25,6 @@ class StockMovement extends Model
 
     protected function casts(): array
     {
-        return ['delta' => 'integer'];
+        return ['variant_id' => 'integer', 'order_id' => 'integer', 'delta' => 'integer'];
     }
 }

@@ -22,6 +22,6 @@ class OrderLine extends Model
 
     protected function casts(): array
     {
-        return ['unit_price_cents' => 'integer', 'quantity' => 'integer'];
+        return ['order_id' => 'integer', 'variant_id' => 'integer', 'unit_price_cents' => 'integer', 'quantity' => 'integer'];
     }
 }
