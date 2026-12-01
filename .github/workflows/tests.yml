@@ -55,4 +55,14 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: cp .env.example .env && php artisan key:generate
-      - run: vendor/bin/phpunit --group concurrency --fail-on-skipped
+      - name: Race two processes for the last unit
+        shell: bash
+        run: |
+          set -o pipefail
+          vendor/bin/phpunit --group concurrency --fail-on-skipped 2>&1 | tee phpunit.txt
+      - name: Show test output as annotation on failure
+        if: failure()
+        shell: bash
+        run: |
+          body=$(tail -c 3500 phpunit.txt | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=concurrency output::${body}"
