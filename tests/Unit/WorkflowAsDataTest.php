@@ -54,6 +54,16 @@ class WorkflowAsDataTest extends TestCase
         $this->assertTrue(OrderState::Shipped->holdsStock());
     }
 
+    public function test_a_state_never_moves_to_a_value_of_the_other_enum(): void
+    {
+        foreach (OrderState::cases() as $from) {
+            foreach (PaymentState::cases() as $to) {
+                $this->assertFalse($from->canMoveTo($to), "{$from->value} -> payment {$to->value}");
+                $this->assertFalse($to->canMoveTo($from), "payment {$to->value} -> {$from->value}");
+            }
+        }
+    }
+
     public function test_exception_carries_typed_context(): void
     {
         $e = InvalidOrderTransition::create(7, 'state', 'placed', 'packed', ['confirmed', 'cancelled']);

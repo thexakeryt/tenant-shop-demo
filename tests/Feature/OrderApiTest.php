@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Domain\ShopStatus;
 use App\Jobs\ProvisionShop;
 use App\Models\Shop;
+use App\Models\Tenant\IdempotencyKey;
 use App\Models\Tenant\Order;
 use App\Models\Tenant\Variant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -114,5 +115,28 @@ class OrderApiTest extends TestCase
         $this->postJson("/api/shops/{$shop->id}/orders", $this->payload($v, 1))->assertCreated(); // no key: a new order
 
         $this->assertSame([2, 3], [Order::count(), $v->fresh()->stock]);
+    }
+
+    public function test_unknown_variant_is_404_and_the_order_is_rolled_back(): void
+    {
+        $shop = $this->readyShop();
+        $v = $this->variant(5);
+        $payload = $this->payload($v, 1);
+        $payload['lines'][] = ['variant_id' => 999, 'quantity' => 1];
+
+        $this->postJson("/api/shops/{$shop->id}/orders", $payload, ['Idempotency-Key' => 'k-3'])->assertNotFound();
+
+        $this->assertSame([0, 0, 5], [Order::count(), IdempotencyKey::count(), $v->fresh()->stock]);
+    }
+
+    public function test_idempotency_key_must_be_1_to_100_characters(): void
+    {
+        $shop = $this->readyShop();
+        $v = $this->variant(5);
+
+        $this->postJson("/api/shops/{$shop->id}/orders", $this->payload($v), ['Idempotency-Key' => str_repeat('k', 101)])->assertStatus(422);
+        $this->postJson("/api/shops/{$shop->id}/orders", $this->payload($v), ['Idempotency-Key' => str_repeat('k', 100)])->assertCreated();
+
+        $this->assertSame([1, 4], [Order::count(), $v->fresh()->stock]);
     }
 }
