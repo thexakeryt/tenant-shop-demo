@@ -7,7 +7,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
-        "laravel/framework": "^12.71",
+        "laravel/framework": "^13.45",
         "laravel/tinker": "^3.2.0"
     },
     "require-dev": {
